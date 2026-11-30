@@ -13,6 +13,7 @@ import {
   Text,
   StyleSheet,
   ScrollView,
+  ScrollViewInstance,
   TextInput,
   TouchableOpacity,
   KeyboardAvoidingView,
@@ -35,7 +36,7 @@ import { showToast } from '@/context/ToastContext';
 export default function ChatScreen() {
   const [messages, setMessages] = useState<ChatMessage[]>(INITIAL_CHAT_MESSAGES);
   const [inputText, setInputText] = useState('');
-  const scrollViewRef = useRef<ScrollView>(null);
+  const scrollViewRef = useRef<ScrollViewInstance>(null);
   const insets = useSafeAreaInsets();
 
   // Calculate header height offset for iOS KeyboardAvoidingView (SafeAreaView top + AppHeader height)
