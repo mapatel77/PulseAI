@@ -1,4 +1,4 @@
-# 🤖 Muse AI Clone
+# 🤖 PulseAI
 
 A pixel-perfect, universal React Native application for **Muse AI** and companion **Cooper** — an autonomous AI agent for recurring tasks, workflows, and goals.
 
