@@ -1,6 +1,6 @@
 # 🤖 PulseAI
 
-A pixel-perfect, universal React Native application for **Muse AI** and companion **Cooper** — an autonomous AI agent for recurring tasks, workflows, and goals.
+A pixel-perfect, universal React Native application for **Pulse AI** and companion **Brian** — an autonomous AI agent for recurring tasks, workflows, and goals.
 
 Built with **Expo (SDK 57)**, **React Native 0.86**, **Expo Router**, and **TypeScript**.
 
