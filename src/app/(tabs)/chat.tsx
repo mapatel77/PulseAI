@@ -7,35 +7,39 @@
  * - Simple on-click Toast triggers
  */
 
-import React, { useState, useRef, useEffect } from 'react';
-import {
-  View,
-  Text,
-  StyleSheet,
-  ScrollView,
-  ScrollViewInstance,
-  TextInput,
-  TouchableOpacity,
-  KeyboardAvoidingView,
-  Platform,
-  Keyboard,
-  TouchableWithoutFeedback,
-} from 'react-native';
-import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { HugeiconsIcon } from '@hugeicons/react-native';
+import { Colors } from '@/constants/colors';
+import { INITIAL_CHAT_MESSAGES } from '@/constants/dummyData';
+import { showToast } from '@/context/ToastContext';
+import { getApiUrl } from '@/lib/services';
+import { ChatMessage } from '@/types';
 import {
   Add01Icon,
   Mic01Icon,
   SentIcon,
 } from '@hugeicons/core-free-icons';
-import { Colors } from '@/constants/colors';
-import { INITIAL_CHAT_MESSAGES } from '@/constants/dummyData';
-import { ChatMessage } from '@/types';
-import { showToast } from '@/context/ToastContext';
+import { HugeiconsIcon } from '@hugeicons/react-native';
+import axios from 'axios';
+import { useEffect, useRef, useState } from 'react';
+import {
+  Keyboard,
+  KeyboardAvoidingView,
+  Platform,
+  ScrollView,
+  ScrollViewInstance,
+  StyleSheet,
+  Text,
+  TextInput,
+  TouchableOpacity,
+  TouchableWithoutFeedback,
+  View,
+} from 'react-native';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
+
 
 export default function ChatScreen() {
   const [messages, setMessages] = useState<ChatMessage[]>(INITIAL_CHAT_MESSAGES);
   const [inputText, setInputText] = useState('');
+  const [isSending, setIsSending] = useState(false);
   const scrollViewRef = useRef<ScrollViewInstance>(null);
   const insets = useSafeAreaInsets();
 
@@ -57,9 +61,9 @@ export default function ChatScreen() {
     return () => sub.remove();
   }, []);
 
-  const handleSend = () => {
+  const handleSend = async () => {
     const text = inputText.trim();
-    if (!text) return;
+    if (!text || isSending) return;
 
     const userMsg: ChatMessage = {
       id: `msg-${Date.now()}`,
@@ -68,9 +72,50 @@ export default function ChatScreen() {
       timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
     };
 
-    setMessages((prev) => [...prev, userMsg]);
+    const conversation = [...messages, userMsg];
+
+    setMessages(conversation);
     setInputText('');
-    showToast('Message sent');
+    setIsSending(true);
+
+    try {
+      const apiUrl = getApiUrl('/chat');
+      const result = await axios.post(apiUrl, { messages: conversation });
+
+      const output =
+        typeof result.data?.output === 'string' ? result.data.output.trim() : '';
+
+      if (!output) {
+        showToast('No response received');
+        return;
+      }
+
+      setMessages((prev) => [
+        ...prev,
+        {
+          id: `msg-${Date.now()}-agent`,
+          sender: 'agent',
+          text: output,
+          timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
+        },
+      ]);
+    } catch (error) {
+      console.log('Error sending message:', error);
+
+      if (axios.isAxiosError(error)) {
+        console.log('Server error response:', error.response?.data);
+
+        const serverError = error.response?.data?.error;
+        if (typeof serverError === 'string' && serverError.length > 0) {
+          showToast(serverError);
+          return;
+        }
+      }
+
+      showToast('Failed to send message');
+    } finally {
+      setIsSending(false);
+    }
   };
 
   return (
@@ -124,6 +169,15 @@ export default function ChatScreen() {
                   </TouchableOpacity>
                 );
               })}
+
+              {/* Typing Indicator */}
+              {isSending && (
+                <View style={[styles.messageRow, styles.agentMessageRow]}>
+                  <View style={[styles.bubble, styles.agentBubble]}>
+                    <Text style={[styles.bubbleText, styles.agentBubbleText]}>Thinking…</Text>
+                  </View>
+                </View>
+              )}
             </View>
           </TouchableWithoutFeedback>
         </ScrollView>
@@ -158,8 +212,9 @@ export default function ChatScreen() {
             {/* Right Action: Voice or Send */}
             {inputText.trim().length > 0 ? (
               <TouchableOpacity
-                style={[styles.circleBtn, styles.sendBtn]}
+                style={[styles.circleBtn, styles.sendBtn, isSending && styles.sendBtnDisabled]}
                 onPress={handleSend}
+                disabled={isSending}
                 activeOpacity={0.8}>
                 <HugeiconsIcon icon={SentIcon} size={18} color={Colors.white} strokeWidth={2.4} />
               </TouchableOpacity>
@@ -277,6 +332,9 @@ const styles = StyleSheet.create({
   },
   sendBtn: {
     backgroundColor: Colors.iconDark,
+  },
+  sendBtnDisabled: {
+    opacity: 0.5,
   },
   textInput: {
     flex: 1,

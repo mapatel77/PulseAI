@@ -13,34 +13,34 @@
  * 4. Modals: SidebarDrawer, SettingsMenuModal, EditAgentModal
  */
 
-import React, { useState } from 'react';
-import { View, StyleSheet, Platform } from 'react-native';
-import { Tabs, useRouter } from 'expo-router';
-import { SafeAreaView } from 'react-native-safe-area-context';
-import { HugeiconsIcon } from '@hugeicons/react-native';
 import {
+  AppHeader,
+  EditAgentModal,
+  SettingsMenuModal,
+  SidebarDrawer,
+} from '@/components/common';
+import { Colors } from '@/constants/colors';
+import { showToast } from '@/context/ToastContext';
+import {
+  CheckmarkSquare02Icon,
   Comment01Icon,
   File01Icon,
   Idea01Icon,
-  CheckmarkSquare02Icon,
   Settings02Icon,
 } from '@hugeicons/core-free-icons';
-import { Colors } from '@/constants/colors';
-import {
-  AppHeader,
-  SidebarDrawer,
-  SettingsMenuModal,
-  EditAgentModal,
-} from '@/components/common';
-import { showToast } from '@/context/ToastContext';
+import { HugeiconsIcon } from '@hugeicons/react-native';
+import { Tabs, useRouter } from 'expo-router';
+import { useState } from 'react';
+import { Platform, StyleSheet, View } from 'react-native';
+import { SafeAreaView } from 'react-native-safe-area-context';
 
 export default function TabLayout() {
   const router = useRouter();
 
   // Agent mascot & profile state
-  const [agentName, setAgentName] = useState('Cooper');
+  const [agentName, setAgentName] = useState('Brian');
   const [agentSubtitle, setAgentSubtitle] = useState('Autonomous Agent');
-  const [mascotIcon, setMascotIcon] = useState('cooper');
+  const [mascotIcon, setMascotIcon] = useState('brian');
   const [mascotColor, setMascotColor] = useState<string>(Colors.primary);
 
   // Modals state
