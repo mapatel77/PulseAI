@@ -11,6 +11,8 @@
  *    - /settings
  * 3. Native Expo Router Tab Bar with active pill capsule and keyboard auto-hide
  * 4. Modals: SidebarDrawer, SettingsMenuModal, EditAgentModal
+ *
+ * Chat threads/messages are persisted via the ChatProvider wrapper.
  */
 
 import {
@@ -20,6 +22,7 @@ import {
   SidebarDrawer,
 } from '@/components/common';
 import { Colors } from '@/constants/colors';
+import { ChatProvider, useChat } from '@/context/ChatContext';
 import { showToast } from '@/context/ToastContext';
 import {
   CheckmarkSquare02Icon,
@@ -35,7 +38,26 @@ import { Platform, StyleSheet, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
 export default function TabLayout() {
+  return (
+    <ChatProvider>
+      <TabLayoutContent />
+    </ChatProvider>
+  );
+}
+
+function TabLayoutContent() {
   const router = useRouter();
+
+  const {
+    threads,
+    activeThreadId,
+    activeThread,
+    selectThread,
+    startNewSideChat,
+    deleteSideChat,
+    clearAllSideChats,
+    clearActiveMessages,
+  } = useChat();
 
   // Agent mascot & profile state
   const [agentName, setAgentName] = useState('Brian');
@@ -47,6 +69,10 @@ export default function TabLayout() {
   const [isSidebarOpen, setIsSidebarOpen] = useState(false);
   const [isSettingsMenuOpen, setIsSettingsMenuOpen] = useState(false);
   const [isEditAgentOpen, setIsEditAgentOpen] = useState(false);
+
+  const openChat = () => {
+    router.navigate('/(tabs)/chat' as any);
+  };
 
   return (
     <SafeAreaView style={styles.safeArea} edges={['top', 'left', 'right']}>
@@ -162,23 +188,28 @@ export default function TabLayout() {
       {/* 3. Left Sliding Sidebar Drawer */}
       <SidebarDrawer
         visible={isSidebarOpen}
-        activeChatId="chat-1"
+        threads={threads}
+        activeChatId={activeThreadId}
         agentName={agentName}
         onClose={() => setIsSidebarOpen(false)}
-        onSelectChat={(chatTitle) => {
+        onSelectThread={(thread) => {
           setIsSidebarOpen(false);
-          router.replace('/(tabs)/chat' as any);
+          void selectThread(thread.id);
+          openChat();
         }}
         onNewChat={() => {
           setIsSidebarOpen(false);
-          router.replace('/(tabs)/chat' as any);
+          void startNewSideChat().then(() => openChat());
         }}
         onOpenSettings={() => {
           setIsSidebarOpen(false);
-          router.replace('/(tabs)/settings' as any);
+          router.navigate('/(tabs)/settings' as any);
+        }}
+        onDeleteThread={(thread) => {
+          void deleteSideChat(thread.id);
         }}
         onClearSideChats={() => {
-          showToast('Side chats cleared');
+          void clearAllSideChats();
         }}
       />
 
@@ -189,10 +220,14 @@ export default function TabLayout() {
         onEditAvatar={() => setIsEditAgentOpen(true)}
         onRename={() => setIsEditAgentOpen(true)}
         onClearChat={() => {
-          showToast('Conversation cleared');
+          void clearActiveMessages();
         }}
         onDeleteChat={() => {
-          showToast('Chat deleted');
+          if (activeThread && !activeThread.isMain) {
+            void deleteSideChat(activeThread.id);
+          } else {
+            void clearActiveMessages();
+          }
         }}
         onShareChat={() => {
           showToast('Chat export created');

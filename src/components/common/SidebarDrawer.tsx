@@ -3,8 +3,8 @@
  *
  * Fullscreen sliding drawer interface providing session management:
  * 1. Top bar: Agent title & right arrow dismissal button
- * 2. Main Chat: Quick jump capsule back to primary conversation
- * 3. Side Chats: Filterable list of parallel conversation threads with unread indicators
+ * 2. Main Chat: Quick jump capsule back to the primary conversation
+ * 3. Side Chats: Filterable list of persisted side threads with per-row delete
  * 4. Bottom Toolbar: Settings gear shortcut, search filter input, and compose new chat button
  */
 
@@ -18,6 +18,7 @@ import {
   ScrollView,
   TextInput,
   Platform,
+  Alert,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { HugeiconsIcon } from '@hugeicons/react-native';
@@ -29,25 +30,27 @@ import {
   Edit02Icon,
 } from '@hugeicons/core-free-icons';
 import { Colors } from '@/constants/colors';
-import { SIDE_CHATS } from '@/constants/dummyData';
-import { SideChatItem } from '@/types';
-import { showToast } from '@/context/ToastContext';
+import { ChatThread } from '@/types';
 
 export interface SidebarDrawerProps {
   /** Visibility state of the drawer modal */
   visible: boolean;
+  /** All persisted threads (main + side chats) */
+  threads?: ChatThread[];
   /** Active chat session identifier */
-  activeChatId?: string;
+  activeChatId?: string | null;
   /** Active agent name displayed in drawer header */
   agentName?: string;
   /** Callback fired to close the drawer */
   onClose: () => void;
-  /** Callback fired when a conversation item is tapped */
-  onSelectChat: (chatTitle: string) => void;
+  /** Callback fired when a thread is tapped */
+  onSelectThread: (thread: ChatThread) => void;
   /** Callback fired to initiate a clean chat session */
   onNewChat: () => void;
   /** Callback fired to navigate directly to settings */
   onOpenSettings?: () => void;
+  /** Callback fired to delete a single side chat */
+  onDeleteThread: (thread: ChatThread) => void;
   /** Callback fired to clear all side chat topics */
   onClearSideChats?: () => void;
 }
@@ -57,22 +60,63 @@ export interface SidebarDrawerProps {
  */
 export const SidebarDrawer: React.FC<SidebarDrawerProps> = ({
   visible,
+  threads = [],
   activeChatId,
   agentName = 'Cooper',
   onClose,
-  onSelectChat,
+  onSelectThread,
   onNewChat,
   onOpenSettings,
+  onDeleteThread,
   onClearSideChats,
 }) => {
   const [searchQuery, setSearchQuery] = useState('');
-  const [sideChats] = useState<SideChatItem[]>(SIDE_CHATS);
+
+  const mainThread = threads.find((thread) => thread.isMain) ?? null;
+  const sideChats = threads.filter((thread) => !thread.isMain);
 
   // Filter side chat topics by active search query
   const filteredChats = sideChats.filter((chat) =>
     chat.title.toLowerCase().includes(searchQuery.toLowerCase())
   );
 
+  const confirmDelete = (chat: ChatThread) => {
+    if (Platform.OS === 'web') {
+      const confirmFn = (globalThis as { confirm?: (message?: string) => boolean }).confirm;
+      const confirmed = typeof confirmFn === 'function'
+        ? confirmFn(`Delete "${chat.title}"? This cannot be undone.`)
+        : true;
+      if (confirmed) onDeleteThread(chat);
+      return;
+    }
+
+    Alert.alert(
+      'Delete chat',
+      `Delete "${chat.title}"? This cannot be undone.`,
+      [
+        { text: 'Cancel', style: 'cancel' },
+        { text: 'Delete', style: 'destructive', onPress: () => onDeleteThread(chat) },
+      ]
+    );
+  };
+
+  const confirmClearAll = () => {
+    if (sideChats.length === 0) return;
+
+    const message = `Delete all ${sideChats.length} side chat(s)? This cannot be undone.`;
+
+    if (Platform.OS === 'web') {
+      const confirmFn = (globalThis as { confirm?: (message?: string) => boolean }).confirm;
+      const confirmed = typeof confirmFn === 'function' ? confirmFn(message) : true;
+      if (confirmed) onClearSideChats?.();
+      return;
+    }
+
+    Alert.alert('Clear side chats', message, [
+      { text: 'Cancel', style: 'cancel' },
+      { text: 'Delete all', style: 'destructive', onPress: () => onClearSideChats?.() },
+    ]);
+  };
 
   return (
     <Modal
@@ -106,14 +150,19 @@ export const SidebarDrawer: React.FC<SidebarDrawerProps> = ({
           {/* Main Chat Capsule Button */}
           <View style={styles.mainChatWrapper}>
             <TouchableOpacity
-              style={styles.mainChatCapsule}
+              style={[
+                styles.mainChatCapsule,
+                mainThread && activeChatId === mainThread.id && styles.activeMainChatCapsule,
+              ]}
               onPress={() => {
-                showToast('Main chat');
-                onSelectChat('Main chat');
+                if (mainThread) onSelectThread(mainThread);
                 onClose();
               }}
               activeOpacity={0.8}>
               <Text style={styles.mainChatText}>Main chat</Text>
+              {mainThread && activeChatId === mainThread.id && (
+                <Text style={styles.activeLabel}>Active</Text>
+              )}
             </TouchableOpacity>
           </View>
 
@@ -131,10 +180,7 @@ export const SidebarDrawer: React.FC<SidebarDrawerProps> = ({
 
               <TouchableOpacity
                 style={styles.trashBtn}
-                onPress={() => {
-                  showToast('Side chats cleared');
-                  onClearSideChats?.();
-                }}
+                onPress={confirmClearAll}
                 activeOpacity={0.7}
                 accessibilityLabel="Clear side chats">
                 <HugeiconsIcon
@@ -147,24 +193,46 @@ export const SidebarDrawer: React.FC<SidebarDrawerProps> = ({
             </View>
 
             {/* Side Chats List */}
-            {filteredChats.map((chat) => (
-              <TouchableOpacity
-                key={chat.id}
-                style={styles.chatRow}
-                onPress={() => {
-                  showToast(chat.title);
-                  onSelectChat(chat.title);
-                  onClose();
-                }}
-                activeOpacity={0.7}>
-                <Text style={styles.chatRowText} numberOfLines={1}>
-                  {chat.title}
-                </Text>
+            {filteredChats.length === 0 ? (
+              <Text style={styles.emptyText}>
+                {sideChats.length === 0 ? 'No side chats yet' : 'No matching chats'}
+              </Text>
+            ) : (
+              filteredChats.map((chat) => {
+                const isActive = activeChatId === chat.id;
 
-                {/* Blue Indicator Dot if unread */}
-                {chat.hasUnreadDot && <View style={styles.blueDot} />}
-              </TouchableOpacity>
-            ))}
+                return (
+                  <TouchableOpacity
+                    key={chat.id}
+                    style={[styles.chatRow, isActive && styles.activeChatRow]}
+                    onPress={() => {
+                      onSelectThread(chat);
+                      onClose();
+                    }}
+                    activeOpacity={0.7}>
+                    <Text
+                      style={[styles.chatRowText, isActive && styles.activeChatRowText]}
+                      numberOfLines={1}>
+                      {chat.title}
+                    </Text>
+
+                    <TouchableOpacity
+                      style={styles.rowDeleteBtn}
+                      onPress={() => confirmDelete(chat)}
+                      activeOpacity={0.7}
+                      hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
+                      accessibilityLabel={`Delete ${chat.title}`}>
+                      <HugeiconsIcon
+                        icon={Delete02Icon}
+                        size={18}
+                        color={Colors.iconMuted}
+                        strokeWidth={1.8}
+                      />
+                    </TouchableOpacity>
+                  </TouchableOpacity>
+                );
+              })
+            )}
           </ScrollView>
 
           {/* Bottom Toolbar: Settings Gear (Left) + Search (Center) + Compose (Right) */}
@@ -173,7 +241,6 @@ export const SidebarDrawer: React.FC<SidebarDrawerProps> = ({
             <TouchableOpacity
               style={styles.circleBtn}
               onPress={() => {
-                showToast('Settings');
                 onClose();
                 onOpenSettings?.();
               }}
@@ -208,7 +275,6 @@ export const SidebarDrawer: React.FC<SidebarDrawerProps> = ({
             <TouchableOpacity
               style={styles.circleBtn}
               onPress={() => {
-                showToast('New chat');
                 onClose();
                 onNewChat();
               }}
@@ -288,13 +354,27 @@ const styles = StyleSheet.create({
     height: 54,
     backgroundColor: Colors.tabActiveBg, // #E6E8EA
     borderRadius: 27,
-    justifyContent: 'center',
     paddingHorizontal: 20,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+  },
+  activeMainChatCapsule: {
+    borderWidth: 1.5,
+    borderColor: Colors.primaryBorder,
+    backgroundColor: Colors.primarySubtle,
   },
   mainChatText: {
     fontSize: 16,
     fontWeight: '700',
     color: Colors.iconDark,
+  },
+  activeLabel: {
+    fontSize: 11,
+    fontWeight: '700',
+    color: Colors.primary,
+    textTransform: 'uppercase',
+    letterSpacing: 0.4,
   },
   divider: {
     height: 1,
@@ -326,12 +406,21 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
   },
+  emptyText: {
+    paddingHorizontal: 20,
+    paddingVertical: 12,
+    fontSize: 14,
+    color: Colors.iconMuted,
+  },
   chatRow: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
     paddingHorizontal: 20,
     paddingVertical: 14,
+  },
+  activeChatRow: {
+    backgroundColor: Colors.surfaceMuted,
   },
   chatRowText: {
     fontSize: 16,
@@ -340,11 +429,15 @@ const styles = StyleSheet.create({
     flex: 1,
     paddingRight: 10,
   },
-  blueDot: {
-    width: 8,
-    height: 8,
-    borderRadius: 4,
-    backgroundColor: '#0066FF',
+  activeChatRowText: {
+    fontWeight: '600',
+  },
+  rowDeleteBtn: {
+    width: 30,
+    height: 30,
+    alignItems: 'center',
+    justifyContent: 'center',
+    borderRadius: 15,
   },
   bottomToolbar: {
     flexDirection: 'row',

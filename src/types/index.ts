@@ -17,6 +17,27 @@ export interface ChatMessage {
   text: string;
   /** Formatted timestamp display string (e.g. "3:35 PM") */
   timestamp: string;
+  /** Thread identifier for grouping messages into conversations */
+  threadId?: string;
+}
+
+/**
+ * Persisted chat thread stored in the `chat_threads` table.
+ *
+ * Every user has exactly one main thread (identified by `type = 'main'`)
+ * plus any number of side chats (`type = 'side'`).
+ */
+export interface ChatThread {
+  /** Supabase `chat_threads.id` UUID */
+  id: string;
+  /** Display title derived from the first user message (or "Main chat") */
+  title: string;
+  /** Whether this is the user's default/main conversation */
+  isMain: boolean;
+  /** ISO timestamp of thread creation */
+  createdAt: string;
+  /** ISO timestamp of the last activity */
+  updatedAt: string;
 }
 
 /**

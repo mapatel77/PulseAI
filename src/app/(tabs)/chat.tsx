@@ -1,26 +1,24 @@
 /**
  * Chat Tab Screen ('/(tabs)/chat')
  *
- * Minimalist, clean conversational companion UI:
- * - Scrollable message thread
+ * Minimalist, clean conversational companion UI backed by persisted threads:
+ * - Scrollable message thread restored from Supabase
  * - Floating prompt bar (+ attachment, input box, voice mic, send action)
- * - Simple on-click Toast triggers
+ * - Every user/agent message is saved through the ChatContext
  */
 
 import { Colors } from '@/constants/colors';
-import { INITIAL_CHAT_MESSAGES } from '@/constants/dummyData';
+import { useChat } from '@/context/ChatContext';
 import { showToast } from '@/context/ToastContext';
-import { getApiUrl } from '@/lib/services';
-import { ChatMessage } from '@/types';
 import {
   Add01Icon,
   Mic01Icon,
   SentIcon,
 } from '@hugeicons/core-free-icons';
 import { HugeiconsIcon } from '@hugeicons/react-native';
-import axios from 'axios';
 import { useEffect, useRef, useState } from 'react';
 import {
+  ActivityIndicator,
   Keyboard,
   KeyboardAvoidingView,
   Platform,
@@ -35,20 +33,29 @@ import {
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
-
 export default function ChatScreen() {
-  const [messages, setMessages] = useState<ChatMessage[]>(INITIAL_CHAT_MESSAGES);
+  const {
+    messages,
+    activeThreadId,
+    isBootstrapping,
+    isLoadingMessages,
+    sendingThreadId,
+    sendMessage,
+  } = useChat();
+
   const [inputText, setInputText] = useState('');
-  const [isSending, setIsSending] = useState(false);
   const scrollViewRef = useRef<ScrollViewInstance>(null);
   const insets = useSafeAreaInsets();
 
   // Calculate header height offset for iOS KeyboardAvoidingView (SafeAreaView top + AppHeader height)
   const headerOffset = Platform.OS === 'ios' ? insets.top + 98 : 0;
+  const isBusy = sendingThreadId !== null;
+  const showTyping = sendingThreadId !== null && sendingThreadId === activeThreadId;
+  const isLoading = isBootstrapping || isLoadingMessages;
 
   useEffect(() => {
     scrollViewRef.current?.scrollToEnd({ animated: true });
-  }, [messages]);
+  }, [messages, showTyping]);
 
   // Scroll to bottom when keyboard appears
   useEffect(() => {
@@ -63,59 +70,10 @@ export default function ChatScreen() {
 
   const handleSend = async () => {
     const text = inputText.trim();
-    if (!text || isSending) return;
+    if (!text || isBusy || isLoading) return;
 
-    const userMsg: ChatMessage = {
-      id: `msg-${Date.now()}`,
-      sender: 'user',
-      text,
-      timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
-    };
-
-    const conversation = [...messages, userMsg];
-
-    setMessages(conversation);
     setInputText('');
-    setIsSending(true);
-
-    try {
-      const apiUrl = getApiUrl('/chat');
-      const result = await axios.post(apiUrl, { messages: conversation });
-
-      const output =
-        typeof result.data?.output === 'string' ? result.data.output.trim() : '';
-
-      if (!output) {
-        showToast('No response received');
-        return;
-      }
-
-      setMessages((prev) => [
-        ...prev,
-        {
-          id: `msg-${Date.now()}-agent`,
-          sender: 'agent',
-          text: output,
-          timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
-        },
-      ]);
-    } catch (error) {
-      console.log('Error sending message:', error);
-
-      if (axios.isAxiosError(error)) {
-        console.log('Server error response:', error.response?.data);
-
-        const serverError = error.response?.data?.error;
-        if (typeof serverError === 'string' && serverError.length > 0) {
-          showToast(serverError);
-          return;
-        }
-      }
-
-      showToast('Failed to send message');
-    } finally {
-      setIsSending(false);
-    }
+    await sendMessage(text);
   };
 
   return (
@@ -134,44 +92,59 @@ export default function ChatScreen() {
           showsVerticalScrollIndicator={false}>
           <TouchableWithoutFeedback onPress={Keyboard.dismiss} accessible={false}>
             <View style={styles.scrollInner}>
-              {/* Centered Date Badge */}
-              <View style={styles.dateBadgeContainer}>
-                <View style={styles.dateBadge}>
-                  <Text style={styles.dateBadgeText}>Today</Text>
+              {isLoading ? (
+                <View style={styles.loadingState}>
+                  <ActivityIndicator color={Colors.primary} />
                 </View>
-              </View>
-
-              {/* Messages */}
-              {messages.map((msg) => {
-                const isUser = msg.sender === 'user';
-                return (
-                  <TouchableOpacity
-                    key={msg.id}
-                    activeOpacity={0.8}
-                    onPress={() => showToast(msg.text)}
-                    style={[
-                      styles.messageRow,
-                      isUser ? styles.userMessageRow : styles.agentMessageRow,
-                    ]}>
-                    <View
-                      style={[
-                        styles.bubble,
-                        isUser ? styles.userBubble : styles.agentBubble,
-                      ]}>
-                      <Text
-                        style={[
-                          styles.bubbleText,
-                          isUser ? styles.userBubbleText : styles.agentBubbleText,
-                        ]}>
-                        {msg.text}
-                      </Text>
+              ) : messages.length === 0 ? (
+                <View style={styles.emptyState}>
+                  <Text style={styles.emptyTitle}>Start a conversation</Text>
+                  <Text style={styles.emptySubtitle}>
+                    Ask about a goal, habit, or routine you'd like to work on or automate.
+                  </Text>
+                </View>
+              ) : (
+                <>
+                  {/* Centered Date Badge */}
+                  <View style={styles.dateBadgeContainer}>
+                    <View style={styles.dateBadge}>
+                      <Text style={styles.dateBadgeText}>Today</Text>
                     </View>
-                  </TouchableOpacity>
-                );
-              })}
+                  </View>
+
+                  {/* Messages */}
+                  {messages.map((msg) => {
+                    const isUser = msg.sender === 'user';
+                    return (
+                      <TouchableOpacity
+                        key={msg.id}
+                        activeOpacity={0.8}
+                        onPress={() => showToast(msg.text)}
+                        style={[
+                          styles.messageRow,
+                          isUser ? styles.userMessageRow : styles.agentMessageRow,
+                        ]}>
+                        <View
+                          style={[
+                            styles.bubble,
+                            isUser ? styles.userBubble : styles.agentBubble,
+                          ]}>
+                          <Text
+                            style={[
+                              styles.bubbleText,
+                              isUser ? styles.userBubbleText : styles.agentBubbleText,
+                            ]}>
+                            {msg.text}
+                          </Text>
+                        </View>
+                      </TouchableOpacity>
+                    );
+                  })}
+                </>
+              )}
 
               {/* Typing Indicator */}
-              {isSending && (
+              {showTyping && (
                 <View style={[styles.messageRow, styles.agentMessageRow]}>
                   <View style={[styles.bubble, styles.agentBubble]}>
                     <Text style={[styles.bubbleText, styles.agentBubbleText]}>Thinking…</Text>
@@ -203,7 +176,7 @@ export default function ChatScreen() {
                   scrollViewRef.current?.scrollToEnd({ animated: true });
                 }, 100);
               }}
-              placeholder="Message in Start a health goal"
+              placeholder="Type a message"
               placeholderTextColor={Colors.iconMuted}
               returnKeyType="send"
               onSubmitEditing={handleSend}
@@ -212,9 +185,9 @@ export default function ChatScreen() {
             {/* Right Action: Voice or Send */}
             {inputText.trim().length > 0 ? (
               <TouchableOpacity
-                style={[styles.circleBtn, styles.sendBtn, isSending && styles.sendBtnDisabled]}
+                style={[styles.circleBtn, styles.sendBtn, (isBusy || isLoading) && styles.sendBtnDisabled]}
                 onPress={handleSend}
-                disabled={isSending}
+                disabled={isBusy || isLoading}
                 activeOpacity={0.8}>
                 <HugeiconsIcon icon={SentIcon} size={18} color={Colors.white} strokeWidth={2.4} />
               </TouchableOpacity>
@@ -253,6 +226,33 @@ const styles = StyleSheet.create({
   },
   scrollInner: {
     flexGrow: 1,
+  },
+  loadingState: {
+    flex: 1,
+    alignItems: 'center',
+    justifyContent: 'center',
+    paddingVertical: 40,
+  },
+  emptyState: {
+    flex: 1,
+    alignItems: 'center',
+    justifyContent: 'center',
+    paddingHorizontal: 24,
+    paddingVertical: 40,
+  },
+  emptyTitle: {
+    fontSize: 18,
+    fontWeight: '700',
+    color: Colors.iconDark,
+    marginBottom: 8,
+    textAlign: 'center',
+  },
+  emptySubtitle: {
+    fontSize: 14.5,
+    lineHeight: 21,
+    color: Colors.iconMuted,
+    textAlign: 'center',
+    maxWidth: 300,
   },
   dateBadgeContainer: {
     alignItems: 'center',
