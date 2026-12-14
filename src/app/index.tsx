@@ -99,8 +99,8 @@ export default function SignInScreen() {
 
     const { data, error } = await supabase
     .from('users')
-    .upsert({ email : sesstionData.session.user.email,
-              name : sesstionData.session.user.user_metadata.name ?? ''
+    .upsert({ email : sesstionData.session.user.email ?? '',
+              name : sesstionData.session.user.user_metadata.name ?? '',
      })
     .select()
           

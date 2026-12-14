@@ -4,6 +4,12 @@ import { AgentInputItem, run } from "@openai/agents";
 
 type ChatReqBody = {
   messages?: ChatMessage[];
+  /**
+   * Accepted for context/forward-compatibility. Persistence is handled by the
+   * client data layer (`src/lib/chatService.ts`) so messages are only written
+   * once per turn.
+   */
+  threadId?: string;
 };
 
 export async function POST(req: Request) {

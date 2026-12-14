@@ -23,6 +23,7 @@ export * from '@/types';
 
 /**
  * Initial seed messages presented when opening the main chat screen.
+ * Improved default chat instructions for better first-time user experience.
  */
 export const INITIAL_CHAT_MESSAGES: ChatMessage[] = [
   {
@@ -37,10 +38,24 @@ export const INITIAL_CHAT_MESSAGES: ChatMessage[] = [
     text: "I'd love to help with that. In your own words, what would this health goal be about — what's the change you'd want to see?",
     timestamp: '3:35 PM',
   },
+  {
+    id: 'msg-3',
+    sender: 'user',
+    text: 'I want to lose 10 pounds in 3 months',
+    timestamp: '3:36 PM',
+  },
+  {
+    id: 'msg-4',
+    sender: 'agent',
+    text: "That's a great goal! To help you succeed, would you prefer focusing on diet, exercise, or both? I can also suggest a personalized plan based on your preferences.",
+    timestamp: '3:36 PM',
+  },
 ];
 
 /**
  * Mock side conversations displayed in the sliding sidebar drawer.
+ * These serve as fallback when database is unavailable; real side chats
+ * are loaded from the chat_threads Supabase table.
  */
 export const SIDE_CHATS: SideChatItem[] = [
   {
