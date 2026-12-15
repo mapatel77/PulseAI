@@ -41,6 +41,26 @@ export interface ChatThread {
 }
 
 /**
+ * Live cloud browser session attached to a chat thread.
+ *
+ * `previewUrl` is the Browserbase live view URL rendered inline in chat.
+ * Sensitive connection details (WebSocket / debugger / API keys) never leave
+ * the server.
+ */
+export interface BrowserPreview {
+  /** Browserbase session id, used to close the session */
+  sessionId: string;
+  /** Live interactive view URL rendered by ChatBrowserPreview */
+  previewUrl: string;
+  /** Page URL the browser was navigated to, if any */
+  targetUrl?: string | null;
+  /** Current lifecycle status of the browser session */
+  status: 'active' | 'closed' | 'expired';
+  /** ISO timestamp of when the session was created */
+  startedAt: string;
+}
+
+/**
  * Chat topic item listed under "Side chats" in the sliding sidebar drawer.
  */
 export interface SideChatItem {

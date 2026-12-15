@@ -11,7 +11,7 @@
 import { showToast } from '@/context/ToastContext';
 import * as chatService from '@/lib/chatService';
 import { getApiUrl } from '@/lib/services';
-import { ChatMessage, ChatThread } from '@/types';
+import { BrowserPreview, ChatMessage, ChatThread } from '@/types';
 import axios from 'axios';
 import React, {
   createContext,
@@ -33,6 +33,8 @@ interface ChatContextValue {
   activeThread: ChatThread | null;
   /** Messages for the selected thread */
   messages: ChatMessage[];
+  /** Active live browser preview for the selected thread, if any */
+  activeBrowserPreview: BrowserPreview | null;
   /** True while the initial session/thread/history load is running */
   isBootstrapping: boolean;
   /** True while a thread's history is being fetched */
@@ -47,6 +49,7 @@ interface ChatContextValue {
   clearAllSideChats: () => Promise<void>;
   clearActiveMessages: () => Promise<void>;
   sendMessage: (text: string) => Promise<void>;
+  closeBrowserPreview: () => Promise<void>;
   refreshThreads: () => Promise<void>;
 }
 
@@ -55,11 +58,27 @@ const ChatContext = createContext<ChatContextValue | undefined>(undefined);
 const formatNow = () =>
   new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
 
+function isBrowserPreview(value: unknown): value is BrowserPreview {
+  if (!value || typeof value !== 'object') return false;
+  const candidate = value as Partial<BrowserPreview>;
+  return (
+    typeof candidate.sessionId === 'string' &&
+    candidate.sessionId.length > 0 &&
+    typeof candidate.previewUrl === 'string' &&
+    candidate.previewUrl.length > 0 &&
+    typeof candidate.startedAt === 'string' &&
+    (candidate.status === 'active' ||
+      candidate.status === 'closed' ||
+      candidate.status === 'expired')
+  );
+}
+
 export const ChatProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
   const [email, setEmail] = useState<string | null>(null);
   const [threads, setThreads] = useState<ChatThread[]>([]);
   const [activeThreadId, setActiveThreadId] = useState<string | null>(null);
   const [messages, setMessages] = useState<ChatMessage[]>([]);
+  const [browserPreviews, setBrowserPreviews] = useState<Record<string, BrowserPreview>>({});
   const [isBootstrapping, setIsBootstrapping] = useState(true);
   const [isLoadingMessages, setIsLoadingMessages] = useState(false);
   const [sendingThreadId, setSendingThreadId] = useState<string | null>(null);
@@ -69,6 +88,7 @@ export const ChatProvider: React.FC<{ children: React.ReactNode }> = ({ children
   const threadsRef = useRef<ChatThread[]>([]);
   const activeThreadIdRef = useRef<string | null>(null);
   const messagesRef = useRef<ChatMessage[]>([]);
+  const browserPreviewsRef = useRef<Record<string, BrowserPreview>>({});
   const sendingThreadIdRef = useRef<string | null>(null);
   const loadRequestRef = useRef(0);
   const creatingSideChatRef = useRef(false);
@@ -96,15 +116,45 @@ export const ChatProvider: React.FC<{ children: React.ReactNode }> = ({ children
     setThreads(list);
   }, []);
 
+  /** Update one thread's browser preview in state and in the ref mirror. */
+  const setBrowserPreviewForThread = useCallback(
+    (threadId: string, preview: BrowserPreview | null) => {
+      const next = { ...browserPreviewsRef.current };
+      if (preview) {
+        next[threadId] = preview;
+      } else {
+        delete next[threadId];
+      }
+      browserPreviewsRef.current = next;
+      setBrowserPreviews(next);
+    },
+    []
+  );
+
+  const endRemoteBrowserSession = useCallback((sessionId: string) => {
+    void axios
+      .delete(getApiUrl('/browser-session'), { data: { sessionId } })
+      .catch((error) => {
+        console.warn('[chat] Failed to end browser session:', error);
+      });
+  }, []);
+
   const loadMessages = useCallback(async (threadId: string) => {
     const requestId = ++loadRequestRef.current;
     setIsLoadingMessages(true);
 
     try {
-      const loaded = await chatService.fetchMessages(threadId);
+      const [loaded, preview] = await Promise.all([
+        chatService.fetchMessages(threadId),
+        chatService.fetchActiveBrowserPreview(threadId).catch((error) => {
+          console.warn('[chat] Failed to load browser preview:', error);
+          return null;
+        }),
+      ]);
       if (loadRequestRef.current === requestId) {
         messagesRef.current = loaded;
         setMessages(loaded);
+        setBrowserPreviewForThread(threadId, preview);
       }
     } catch (error) {
       console.warn('[chat] Failed to load messages:', error);
@@ -116,7 +166,7 @@ export const ChatProvider: React.FC<{ children: React.ReactNode }> = ({ children
         setIsLoadingMessages(false);
       }
     }
-  }, []);
+  }, [setBrowserPreviewForThread]);
 
   // Initial bootstrap: resolve session, ensure main thread, load history.
   useEffect(() => {
@@ -148,11 +198,18 @@ export const ChatProvider: React.FC<{ children: React.ReactNode }> = ({ children
         activeThreadIdRef.current = initialId;
         setActiveThreadId(initialId);
 
-        const loaded = await chatService.fetchMessages(initialId);
+        const [loaded, preview] = await Promise.all([
+          chatService.fetchMessages(initialId),
+          chatService.fetchActiveBrowserPreview(initialId).catch((error) => {
+            console.warn('[chat] Failed to load browser preview:', error);
+            return null;
+          }),
+        ]);
 
         if (!mounted) return;
         messagesRef.current = loaded;
         setMessages(loaded);
+        setBrowserPreviewForThread(initialId, preview);
       } catch (error) {
         console.warn('[chat] Bootstrap failed:', error);
         if (mounted) {
@@ -168,7 +225,7 @@ export const ChatProvider: React.FC<{ children: React.ReactNode }> = ({ children
     return () => {
       mounted = false;
     };
-  }, []);
+  }, [setBrowserPreviewForThread]);
 
   const selectThread = useCallback(
     async (threadId: string) => {
@@ -231,6 +288,12 @@ export const ChatProvider: React.FC<{ children: React.ReactNode }> = ({ children
       try {
         await chatService.deleteThread(threadId);
 
+        const preview = browserPreviewsRef.current[threadId];
+        if (preview) {
+          setBrowserPreviewForThread(threadId, null);
+          endRemoteBrowserSession(preview.sessionId);
+        }
+
         const remaining = threadsRef.current.filter((thread) => thread.id !== threadId);
         threadsRef.current = remaining;
         setThreads(remaining);
@@ -251,7 +314,7 @@ export const ChatProvider: React.FC<{ children: React.ReactNode }> = ({ children
         showToast('Could not delete chat');
       }
     },
-    [selectThread]
+    [selectThread, setBrowserPreviewForThread, endRemoteBrowserSession]
   );
 
   const clearAllSideChats = useCallback(async () => {
@@ -259,7 +322,19 @@ export const ChatProvider: React.FC<{ children: React.ReactNode }> = ({ children
     if (!userEmail) return;
 
     try {
+      const sideThreadIds = threadsRef.current
+        .filter((thread) => !thread.isMain)
+        .map((thread) => thread.id);
+
       await chatService.deleteAllSideChats(userEmail);
+
+      for (const id of sideThreadIds) {
+        const preview = browserPreviewsRef.current[id];
+        if (preview) {
+          setBrowserPreviewForThread(id, null);
+          endRemoteBrowserSession(preview.sessionId);
+        }
+      }
 
       const remaining = threadsRef.current.filter((thread) => thread.isMain);
       threadsRef.current = remaining;
@@ -280,7 +355,7 @@ export const ChatProvider: React.FC<{ children: React.ReactNode }> = ({ children
       console.warn('[chat] Failed to clear side chats:', error);
       showToast('Could not clear side chats');
     }
-  }, [selectThread]);
+  }, [selectThread, setBrowserPreviewForThread, endRemoteBrowserSession]);
 
   const clearActiveMessages = useCallback(async () => {
     const threadId = activeThreadIdRef.current;
@@ -363,8 +438,23 @@ export const ChatProvider: React.FC<{ children: React.ReactNode }> = ({ children
       const output =
         typeof result.data?.output === 'string' ? result.data.output.trim() : '';
 
+      const rawPreview = (result.data as { browserPreview?: unknown } | undefined)
+        ?.browserPreview;
+      const returnedPreview = isBrowserPreview(rawPreview) ? rawPreview : null;
+
+      if (returnedPreview) {
+        setBrowserPreviewForThread(threadId, returnedPreview);
+        try {
+          await chatService.saveBrowserPreview(threadId, userEmail, returnedPreview);
+        } catch (error) {
+          console.warn('[chat] Failed to persist browser preview:', error);
+        }
+      }
+
       if (!output) {
-        showToast('No response received');
+        if (!returnedPreview) {
+          showToast('No response received');
+        }
         return;
       }
 
@@ -397,9 +487,39 @@ export const ChatProvider: React.FC<{ children: React.ReactNode }> = ({ children
         setSendingThreadId(null);
       }
     }
-  }, []);
+  }, [setBrowserPreviewForThread]);
+
+  const closeBrowserPreview = useCallback(async () => {
+    const threadId = activeThreadIdRef.current;
+    if (!threadId) return;
+
+    const preview = browserPreviewsRef.current[threadId];
+    if (!preview) return;
+
+    // Hide the card immediately, then stop the Browserbase session and mark
+    // the persisted row as closed in parallel.
+    setBrowserPreviewForThread(threadId, null);
+
+    await Promise.allSettled([
+      axios
+        .delete(getApiUrl('/browser-session'), {
+          data: { sessionId: preview.sessionId },
+        })
+        .catch((error) => {
+          console.warn('[chat] Failed to end browser session:', error);
+        }),
+      chatService
+        .closeBrowserPreview(threadId, preview.sessionId)
+        .catch((error) => {
+          console.warn('[chat] Failed to update browser preview status:', error);
+        }),
+    ]);
+  }, [setBrowserPreviewForThread]);
 
   const activeThread = threads.find((thread) => thread.id === activeThreadId) ?? null;
+  const activeBrowserPreview = activeThreadId
+    ? browserPreviews[activeThreadId] ?? null
+    : null;
 
   const value: ChatContextValue = {
     email,
@@ -407,6 +527,7 @@ export const ChatProvider: React.FC<{ children: React.ReactNode }> = ({ children
     activeThreadId,
     activeThread,
     messages,
+    activeBrowserPreview,
     isBootstrapping,
     isLoadingMessages,
     isSending: sendingThreadId !== null,
@@ -417,6 +538,7 @@ export const ChatProvider: React.FC<{ children: React.ReactNode }> = ({ children
     clearAllSideChats,
     clearActiveMessages,
     sendMessage,
+    closeBrowserPreview,
     refreshThreads,
   };
 
