@@ -7,6 +7,7 @@
  * - Every user/agent message is saved through the ChatContext
  */
 
+import { ChatBrowserPreview } from '@/components/ChatBrowserPreview';
 import { Colors } from '@/constants/colors';
 import { useChat } from '@/context/ChatContext';
 import { showToast } from '@/context/ToastContext';
@@ -16,7 +17,7 @@ import {
   SentIcon,
 } from '@hugeicons/core-free-icons';
 import { HugeiconsIcon } from '@hugeicons/react-native';
-import { useEffect, useRef, useState } from 'react';
+import { Fragment, useEffect, useRef, useState } from 'react';
 import {
   ActivityIndicator,
   Keyboard,
@@ -37,10 +38,12 @@ export default function ChatScreen() {
   const {
     messages,
     activeThreadId,
+    activeBrowserPreview,
     isBootstrapping,
     isLoadingMessages,
     sendingThreadId,
     sendMessage,
+    closeBrowserPreview,
   } = useChat();
 
   const [inputText, setInputText] = useState('');
@@ -76,6 +79,12 @@ export default function ChatScreen() {
     await sendMessage(text);
   };
 
+  // The inline browser preview is attached below the latest agent reply.
+  const lastAgentIndex = messages.reduce(
+    (last, msg, index) => (msg.sender === 'agent' ? index : last),
+    -1
+  );
+
   return (
     <KeyboardAvoidingView
       style={styles.container}
@@ -100,7 +109,7 @@ export default function ChatScreen() {
                 <View style={styles.emptyState}>
                   <Text style={styles.emptyTitle}>Start a conversation</Text>
                   <Text style={styles.emptySubtitle}>
-                    Ask about a goal, habit, or routine you'd like to work on or automate.
+                    Ask about a goal, habit, or routine you’d like to work on or automate.
                   </Text>
                 </View>
               ) : (
@@ -113,31 +122,43 @@ export default function ChatScreen() {
                   </View>
 
                   {/* Messages */}
-                  {messages.map((msg) => {
+                  {messages.map((msg, index) => {
                     const isUser = msg.sender === 'user';
                     return (
-                      <TouchableOpacity
-                        key={msg.id}
-                        activeOpacity={0.8}
-                        onPress={() => showToast(msg.text)}
-                        style={[
-                          styles.messageRow,
-                          isUser ? styles.userMessageRow : styles.agentMessageRow,
-                        ]}>
-                        <View
+                      <Fragment key={msg.id}>
+                        <TouchableOpacity
+                          activeOpacity={0.8}
+                          onPress={() => showToast(msg.text)}
                           style={[
-                            styles.bubble,
-                            isUser ? styles.userBubble : styles.agentBubble,
+                            styles.messageRow,
+                            isUser ? styles.userMessageRow : styles.agentMessageRow,
                           ]}>
-                          <Text
+                          <View
                             style={[
-                              styles.bubbleText,
-                              isUser ? styles.userBubbleText : styles.agentBubbleText,
+                              styles.bubble,
+                              isUser ? styles.userBubble : styles.agentBubble,
                             ]}>
-                            {msg.text}
-                          </Text>
-                        </View>
-                      </TouchableOpacity>
+                            <Text
+                              style={[
+                                styles.bubbleText,
+                                isUser ? styles.userBubbleText : styles.agentBubbleText,
+                              ]}>
+                              {msg.text}
+                            </Text>
+                          </View>
+                        </TouchableOpacity>
+
+                        {index === lastAgentIndex && activeBrowserPreview ? (
+                          <View style={styles.browserPreviewRow}>
+                            <ChatBrowserPreview
+                              browserPreview={activeBrowserPreview}
+                              onClose={() => {
+                                void closeBrowserPreview();
+                              }}
+                            />
+                          </View>
+                        ) : null}
+                      </Fragment>
                     );
                   })}
                 </>
@@ -279,6 +300,9 @@ const styles = StyleSheet.create({
   },
   agentMessageRow: {
     justifyContent: 'flex-start',
+  },
+  browserPreviewRow: {
+    width: '100%',
   },
   bubble: {
     maxWidth: '82%',

@@ -62,6 +62,8 @@ export const Colors = {
   inputBg: '#FFFFFF',
   inputBorder: '#E5E7EB',
   dockBg: '#FFFFFF',
+  browserPreviewBg: '#F8FAFC',
+  browserPreviewHeaderBg: '#FFFFFF',
 
   // Google Branding
   googleBlue: '#4285F4',

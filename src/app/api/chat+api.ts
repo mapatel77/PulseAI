@@ -1,4 +1,5 @@
 import { agent } from "@/lib/openAiAgent";
+import type { BrowserRunContext } from "@/lib/tools/createBrowserSession";
 import { ChatMessage } from "@/types";
 import { AgentInputItem, run } from "@openai/agents";
 
@@ -21,10 +22,15 @@ export async function POST(req: Request) {
       return Response.json({ error: "No messages provided" }, { status: 400 });
     }
 
-    const result = await run(agent, mappedMessages);
+    // Per-turn run context: the browser tool stores the live preview metadata
+    // here so it can be returned to the client without exposing it to the model.
+    const browserContext: BrowserRunContext = {};
+
+    const result = await run(agent, mappedMessages, { context: browserContext });
 
     return Response.json({
       output: result.finalOutput ?? "",
+      browserPreview: browserContext.browserPreview ?? null,
     });
   } catch (error) {
     const status =

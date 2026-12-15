@@ -10,7 +10,7 @@
  */
 
 import { supabase } from '@/lib/supabase';
-import { ChatMessage, ChatThread } from '@/types';
+import { BrowserPreview, ChatMessage, ChatThread } from '@/types';
 
 export const MAIN_THREAD_TYPE = 'main';
 export const SIDE_THREAD_TYPE = 'side';
@@ -30,6 +30,14 @@ type MessageRow = {
   created_at: string;
   role: string | null;
   content: string | null;
+};
+
+type BrowserSessionRow = {
+  session_id: string;
+  preview_url: string;
+  target_url: string | null;
+  status: string | null;
+  created_at: string;
 };
 
 /** Format a DB timestamp into the chat bubble display format (e.g. "3:35 PM"). */
@@ -57,6 +65,19 @@ function mapMessage(row: MessageRow): ChatMessage {
     sender,
     text: row.content ?? '',
     timestamp: formatTimestamp(row.created_at),
+  };
+}
+
+function mapBrowserPreview(row: BrowserSessionRow): BrowserPreview {
+  const status: BrowserPreview['status'] =
+    row.status === 'closed' ? 'closed' : row.status === 'expired' ? 'expired' : 'active';
+
+  return {
+    sessionId: row.session_id,
+    previewUrl: row.preview_url,
+    targetUrl: row.target_url,
+    status,
+    startedAt: row.created_at,
   };
 }
 
@@ -261,6 +282,64 @@ export async function saveMessage(
   return mapMessage(data as MessageRow);
 }
 
+/** Load the active live browser preview for a thread, if one exists. */
+export async function fetchActiveBrowserPreview(
+  threadId: string
+): Promise<BrowserPreview | null> {
+  const { data, error } = await supabase
+    .from('browser_sessions')
+    .select('session_id, preview_url, target_url, status, created_at')
+    .eq('thread_id', threadId)
+    .eq('status', 'active')
+    .order('created_at', { ascending: false })
+    .limit(1)
+    .maybeSingle();
+
+  if (error) throw error;
+  return data ? mapBrowserPreview(data as BrowserSessionRow) : null;
+}
+
+/** Persist a newly created browser preview, retiring any previous active one. */
+export async function saveBrowserPreview(
+  threadId: string,
+  email: string,
+  preview: BrowserPreview
+): Promise<void> {
+  const { error: retireError } = await supabase
+    .from('browser_sessions')
+    .update({ status: 'closed', updated_at: new Date().toISOString() })
+    .eq('thread_id', threadId)
+    .eq('status', 'active');
+
+  if (retireError) throw retireError;
+
+  const { error } = await supabase.from('browser_sessions').insert({
+    thread_id: threadId,
+    user_email: email,
+    session_id: preview.sessionId,
+    preview_url: preview.previewUrl,
+    target_url: preview.targetUrl ?? null,
+    status: preview.status,
+    created_at: preview.startedAt,
+  });
+
+  if (error) throw error;
+}
+
+/** Mark a browser preview as closed once the user dismisses it. */
+export async function closeBrowserPreview(
+  threadId: string,
+  sessionId: string
+): Promise<void> {
+  const { error } = await supabase
+    .from('browser_sessions')
+    .update({ status: 'closed', updated_at: new Date().toISOString() })
+    .eq('thread_id', threadId)
+    .eq('session_id', sessionId);
+
+  if (error) throw error;
+}
+
 // `chat_threads` updates are best-effort: some projects only grant INSERT/SELECT.
 // Each column keeps its own flag so a failure on one doesn't disable the other.
 let threadTimestampWritable = true;
@@ -334,6 +413,16 @@ export async function deleteThread(threadId: string): Promise<void> {
 
   if (messageError) throw messageError;
 
+  const { error: browserError } = await supabase
+    .from('browser_sessions')
+    .delete()
+    .eq('thread_id', threadId);
+
+  // Browser preview cleanup is best-effort (table may not exist yet).
+  if (browserError) {
+    console.warn('[chat] Could not delete browser sessions:', browserError.message);
+  }
+
   const { error } = await supabase
     .from('chat_threads')
     .delete()
@@ -363,6 +452,16 @@ export async function deleteAllSideChats(email: string): Promise<void> {
     .in('thread_id', sideIds);
 
   if (messageError) throw messageError;
+
+  const { error: browserError } = await supabase
+    .from('browser_sessions')
+    .delete()
+    .in('thread_id', sideIds);
+
+  // Browser preview cleanup is best-effort (table may not exist yet).
+  if (browserError) {
+    console.warn('[chat] Could not delete browser sessions:', browserError.message);
+  }
 
   const { error: threadError } = await supabase
     .from('chat_threads')
